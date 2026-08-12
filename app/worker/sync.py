@@ -463,9 +463,31 @@ def ensure_stock_company_schema():
     Keep DB schema compatible with upstream data.
 
     Postgres won't auto-migrate when SQLAlchemy models change; we do a minimal
-    ALTER for columns that have grown beyond their original sizes.
+    ALTER for columns that have grown beyond their original sizes. Long-form
+    company descriptions use TEXT so upstream content is preserved in full.
     """
     with engine.begin() as conn:
+        for column_name in ("introduction", "main_business", "business_scope"):
+            row = conn.execute(
+                text(
+                    """
+                    SELECT data_type
+                    FROM information_schema.columns
+                    WHERE table_schema = 'public'
+                      AND table_name = 'stock_company'
+                      AND column_name = :column_name
+                    """
+                ),
+                {"column_name": column_name},
+            ).fetchone()
+            if row and row[0] != "text":
+                conn.execute(
+                    text(
+                        f"ALTER TABLE stock_company "
+                        f"ALTER COLUMN {column_name} TYPE TEXT"
+                    )
+                )
+
         row = conn.execute(
             text(
                 """
