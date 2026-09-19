@@ -2,11 +2,12 @@
 原始财务 & 基础数据 API
 """
 import math
+from bisect import bisect_right
 
 from fastapi import APIRouter, Query, HTTPException, Depends
 from sqlalchemy import or_
 from sqlalchemy import inspect, text
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, load_only
 
 from app.db.session import get_db
 from app.models.models import BalanceSheet, CashFlow, DailyBasic, FinaIndicator, FinaMainbz, Income
@@ -92,6 +93,20 @@ def _safe_diff(inflow, outflow):
     if in_value is None and out_value is None:
         return None
     return (in_value or 0.0) - (out_value or 0.0)
+
+
+def _optional_activity_net(cashflow, inflow, outflow):
+    """Return zero for an existing cash-flow statement with no activity values.
+
+    Tushare leaves optional cash-flow line items null when the company had no
+    corresponding transaction.  That is different from a missing cash-flow
+    statement and should render as zero rather than trigger a missing-module
+    warning.
+    """
+    if cashflow is None:
+        return None
+    result = _safe_diff(inflow, outflow)
+    return 0.0 if result is None else result
 
 
 BALANCESHEET_CARD_COLUMNS = {
@@ -490,17 +505,35 @@ def get_finance_card_api(
     cashflow_map = {row.end_date: row for row in cashflow_rows}
     indicator_map = {row.end_date: row for row in indicator_rows}
 
+    # Resolve every announcement-date valuation in memory. The previous
+    # implementation executed one extra query for each financial period.
+    target_dates = [
+        _valuation_date(income_map.get(period), balance_map.get(period), cashflow_map.get(period), indicator_map.get(period)) or period
+        for period in periods
+    ]
+    valuation_history = list(daily_rows)
+    if target_dates:
+        earliest = min(target_dates)
+        window_start = min((row.trade_date for row in daily_rows), default=max(target_dates))
+        if earliest < window_start:
+            valuation_history.extend(
+                db.query(DailyBasic).options(load_only(DailyBasic.trade_date, DailyBasic.close, DailyBasic.pe_ttm, DailyBasic.pe, DailyBasic.pb))
+                .filter(DailyBasic.ts_code == ts_code, DailyBasic.trade_date >= earliest, DailyBasic.trade_date < window_start).all()
+            )
+        anchor = _valuation_at_or_before(db, ts_code, earliest)
+        if anchor:
+            valuation_history.append(anchor)
+    valuation_history.sort(key=lambda row: row.trade_date)
+    valuation_dates = [row.trade_date for row in valuation_history]
     finance_series = []
     for period in periods:
         income = income_map.get(period)
         balance = balance_map.get(period)
         cashflow = cashflow_map.get(period)
         indicator = indicator_map.get(period)
-        valuation = _valuation_at_or_before(
-            db,
-            ts_code,
-            _valuation_date(income, balance, cashflow, indicator) or period,
-        )
+        target_date = _valuation_date(income, balance, cashflow, indicator) or period
+        valuation_index = bisect_right(valuation_dates, target_date) - 1
+        valuation = valuation_history[valuation_index] if valuation_index >= 0 else None
         fixed_assets = _safe_sum(
             balance.fix_assets,
             balance.cip_total if balance.cip_total is not None else balance.cip,
@@ -647,11 +680,16 @@ def get_finance_card_api(
                 _safe_diff(cashflow.c_disp_withdrwl_invest if cashflow else None, cashflow.c_pay_acq_const_fiolta if cashflow else None)
             ),
             "maInvestNet": _safe_float(
-                _safe_diff(cashflow.n_recp_disp_sobu if cashflow else None, cashflow.n_disp_subs_oth_biz if cashflow else None)
+                _optional_activity_net(
+                    cashflow,
+                    cashflow.n_recp_disp_sobu if cashflow else None,
+                    cashflow.n_disp_subs_oth_biz if cashflow else None,
+                )
             ),
             "equityFinancingNet": _safe_float(cashflow.c_recp_cap_contrib if cashflow else None),
             "interestDebtFinancingNet": _safe_float(
-                _safe_diff(
+                _optional_activity_net(
+                    cashflow,
                     _safe_sum(cashflow.c_recp_borrow if cashflow else None, cashflow.proc_issue_bonds if cashflow else None),
                     cashflow.c_prepay_amt_borr if cashflow else None,
                 )

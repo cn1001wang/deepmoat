@@ -96,3 +96,21 @@ uv run python scripts/quality_check_report.py 600036.SH
 uv run python scripts/peer_snapshot.py 招商银行
 ```
 
+
+## 本机研究工作台
+
+使用 Node >= 22.12 与 uv。启动本机前后端（独立覆盖部署 `.env` 的 production 模式，不修改 `.env`）：
+
+```bash
+bash scripts/dev.sh
+```
+
+打开 `http://localhost:5100/`，名称/代码/拼音搜索直接进入财务研究与本地报告。
+
+- `/stock/<ts_code>/income`：融合财务卡片、每图解读、已有报告与盈利情景估值；旧 `/card` 自动跳转。
+- `/compare`：最多 5 家公司，以共同完整年报期比较。
+- `/methodology`：个人投资体系与参考方法的工具化清单，详见 [研究工作台方法论](docs/研究工作台方法论.md)。
+- `/StockList`：基础列表先显示，近 10 年趋势按需加载；15 分钟 IndexedDB 缓存并标注时间，可主动更新。
+- `/sync`：本机开发环境启动日常/全量同步，持久日志在 `logs/sync_jobs/`。后台进程沿用后端 Python 环境，不接受任意命令。全量使用 `scripts/sync_all.sh` 的默认模块与单线程配置。
+
+网页同步仅接受本机客户端及允许的 localhost 来源，production 模式关闭此功能。若分别启动服务，请在后端启动时设置 `ENVIRONMENT=development`；命令行同步与网页任务不要同时运行。命令正常退出不保证每只股票都同步成功，需检查末尾日志。

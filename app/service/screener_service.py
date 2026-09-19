@@ -156,6 +156,14 @@ def run_screener(db: Session, strategy: str, params: dict, years: int = 5) -> di
 
 
 def _calculate_score(avg_roe, debt_values, cashflow_ratio, roe_values, ocf_values, net_profit_values, indicators) -> int:
+    """Return a 100-point comparable score for the metrics currently covered.
+
+    The implemented quantitative factors add up to 43 raw points.  Returning
+    that subtotal as if it were a percentage made A/B classifications
+    unreachable, so the covered subtotal is explicitly normalised here.  The
+    UI still describes this as a screening score, not a completed investment
+    conclusion; qualitative moat and valuation work belongs in the workspace.
+    """
     score = 0
 
     if avg_roe >= 20:
@@ -238,7 +246,7 @@ def _calculate_score(avg_roe, debt_values, cashflow_ratio, roe_values, ocf_value
                 elif cagr > 0:
                     score += 1
 
-    return min(score, 100)
+    return min(100, round(score / 43 * 100))
 
 
 def _check_risks_inline(ts_code, name, indicators, cashflows) -> list:

@@ -5,6 +5,7 @@
 """
 import json
 import logging
+from urllib.parse import urlsplit, urlunsplit
 
 import httpx
 
@@ -21,11 +22,26 @@ class AIResponseError(RuntimeError):
     """AI 响应解析失败。"""
 
 
+def _normalize_chat_completions_url(url: str) -> str:
+    """允许页面填写 OpenAI 兼容 API 的 base URL 或完整端点。"""
+    value = url.strip().rstrip("/")
+    parsed = urlsplit(value)
+    path = parsed.path.rstrip("/")
+    if path.endswith("/chat/completions"):
+        return value
+    if path.endswith("/v1"):
+        path = f"{path}/chat/completions"
+        return urlunsplit((parsed.scheme, parsed.netloc, path, parsed.query, parsed.fragment))
+    return value
+
+
 async def chat(
     system_prompt: str,
     user_prompt: str,
     *,
     model: str | None = None,
+    api_url: str | None = None,
+    api_key: str | None = None,
     max_tokens: int = 128000,
     timeout: float = 120.0,
 ) -> str:
@@ -35,8 +51,11 @@ async def chat(
     - ARK / 火山方舟风格：data["content"][0]["text"]
     - OpenAI 风格：data["choices"][0]["message"]["content"]
     """
-    if not settings.AI_API_URL or not settings.AI_API_KEY:
+    used_url = api_url or settings.AI_API_URL
+    used_key = api_key or settings.AI_API_KEY
+    if not used_url or not used_key:
         raise AIConfigError("AI 服务未配置：AI_API_URL / AI_API_KEY 缺失")
+    used_url = _normalize_chat_completions_url(used_url)
 
     used_model = model or settings.AI_API_MODEL
     payload = {
@@ -48,27 +67,40 @@ async def chat(
         ],
     }
 
-    logger.info("[AI] POST %s model=%s", settings.AI_API_URL, used_model)
+    logger.info("[AI] POST %s model=%s", used_url, used_model)
     logger.info("[AI] system_prompt (len=%d):\n%s", len(system_prompt), system_prompt)
     logger.info("[AI] user_prompt (len=%d):\n%s", len(user_prompt), user_prompt)
 
-    async with httpx.AsyncClient(timeout=timeout) as client:
-        response = await client.post(
-            settings.AI_API_URL,
-            headers={
-                "Authorization": f"Bearer {settings.AI_API_KEY}",
-                "Content-Type": "application/json",
-            },
-            json=payload,
-        )
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            response = await client.post(
+                used_url,
+                headers={
+                    "Authorization": f"Bearer {used_key}",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+            )
+    except httpx.TimeoutException as exc:
+        raise AIResponseError(f"AI 服务请求超时（{timeout:g} 秒）") from exc
+    except httpx.RequestError as exc:
+        raise AIResponseError(f"无法连接 AI 服务：{exc}") from exc
+
+    try:
         logger.info("[AI] response status=%s", response.status_code)
         logger.info("[AI] response body (truncated): %s", response.text[:2000])
         response.raise_for_status()
-        try:
-            data = response.json()
-        except Exception as exc:
-            logger.exception("[AI] failed to decode JSON: %s", exc)
-            raise AIResponseError(f"响应非 JSON: {exc}") from exc
+    except httpx.HTTPStatusError as exc:
+        body = " ".join(response.text[:1000].split())
+        raise AIResponseError(
+            f"AI 服务返回 HTTP {response.status_code}：{body or response.reason_phrase}"
+        ) from exc
+
+    try:
+        data = response.json()
+    except Exception as exc:
+        logger.exception("[AI] failed to decode JSON: %s", exc)
+        raise AIResponseError(f"AI 服务响应非 JSON：{exc}") from exc
 
     logger.info(
         "[AI] response top-level keys: %s",

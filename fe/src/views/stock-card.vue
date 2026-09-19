@@ -7,6 +7,11 @@ import dayjs from 'dayjs'
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { getFinanceCard } from '@/api/finance'
+import StockAnalysisNav from '@/components/StockAnalysisNav.vue'
+import StockReports from '@/components/StockReports.vue'
+import ValuationLab from '@/components/ValuationLab.vue'
+import { chartGuides } from '@/data/methodology'
+import { periodYoy } from '@/utils/period-yoy'
 
 interface ChartSpec {
   id: string
@@ -330,11 +335,8 @@ const financeRows = computed(() => {
   if (showAllPeriods.value) {
     return rows
   }
-  const latest = rows[rows.length - 1]
   const filtered = rows.filter(row => row.period?.endsWith('-12-31'))
-  if (latest && !latest.period?.endsWith('-12-31') && !filtered.some(row => row.period === latest.period)) {
-    filtered.push(latest)
-  }
+
   return filtered
 })
 const rawValuationRows = computed(() => cardData.value?.valuationSeries ?? [])
@@ -412,12 +414,12 @@ const chartSpecs = computed<ChartSpec[]>(() => {
     option,
     className,
     fieldRows,
-    readingGuide,
+    readingGuide: chartGuides[id] || readingGuide,
   })
   if (hasFinanceData.value) {
     specs.push(
       makeSpec('income-pie', buildIncomePieOption(), 'pie-chart'),
-      makeSpec('asset-pie', buildAssetPieOption(), 'pie-chart'),
+      makeSpec('grossprofit-pie', buildGrossProfitPieOption(), 'pie-chart'),
       makeSpec('valuation-quality', buildValuationQualityOption(), 'wide'),
       makeSpec('asset-structure', buildAssetStructureOption(), 'wide', assetStructureRows),
       makeSpec('capital-structure', buildCapitalStructureOption(), 'wide', capitalStructureRows),
@@ -572,12 +574,7 @@ function toggleOperatingAssetMode() {
 }
 
 function yoy(values: Array<number | null>) {
-  return values.map((value, index) => {
-    if (index === 0 || value === null || values[index - 1] === null || values[index - 1] === 0) {
-      return null
-    }
-    return Number((((value - Number(values[index - 1])) / Math.abs(Number(values[index - 1]))) * 100).toFixed(1))
-  })
+  return periodYoy(financeRows.value.map(row => row.period), values)
 }
 
 function disposeCharts() {
@@ -757,7 +754,7 @@ function buildIncomePieOption(): EChartsOption {
   }
 }
 
-function buildAssetPieOption(): EChartsOption {
+function buildGrossProfitPieOption(): EChartsOption {
   return {
     title: {
       text: `${stockName.value} 毛利分布-${latestMainBusinessPeriod()}`,
@@ -902,7 +899,7 @@ function buildRevenueCashOption(): EChartsOption {
       barSeries('营业总收入', totalRevenue),
       barSeries('销售商品、提供劳务收到的现金', financeValue('salesGoodsCash').map(toYi), { itemStyle: { color: palette.yellow } }),
       lineSeries('现金收入占营业总收入比率', financeRows.value.map(item => safeRatio(item.salesGoodsCash, item.totalRevenue)), 1),
-      lineSeries('营业总收入同比增长率', yoy(totalRevenue), 1),
+      lineSeries('营业总收入同比增长率', yoy(financeValue('totalRevenue')), 1),
     ],
   }
 }
@@ -918,7 +915,7 @@ function buildProfitCashOption(): EChartsOption {
       barSeries('净利润', financeValue('nIncome').map(toYi)),
       barSeries('经营现金流', financeValue('operatingCashFlow').map(toYi)),
       lineSeries('净利润现金比率', financeRows.value.map(item => safeRatio(item.operatingCashFlow, item.nIncome)), 1),
-      lineSeries('净利润同比增长率', yoy(financeValue('nIncome').map(toYi)), 1),
+      lineSeries('净利润同比增长率', yoy(financeValue('nIncome')), 1),
     ],
   }
 }
@@ -1039,7 +1036,8 @@ async function loadCard(code = inputCode.value) {
 
 function queryCard() {
   const normalizedCode = normalizeTsCode(inputCode.value)
-  router.push(`/stock/${encodeURIComponent(normalizedCode)}/card`)
+  if (normalizedCode === props.tscode) loadCard(normalizedCode)
+  else router.push(`/stock/${encodeURIComponent(normalizedCode)}`)
 }
 
 function resizeCharts() {
@@ -1065,17 +1063,20 @@ onBeforeUnmount(() => {
 <template>
   <main class="report-page">
     <header class="report-header">
-      <h1>欢迎使用财务卡片小助手（毛坯版）</h1>
+      <router-link to="/">← 研究首页</router-link>
+      <h1>{{ stockTitle }} · 财务研究</h1>
+      <p>先排雷，再看利润与现金，再检查资本配置。用证据回答企业能否持续创造价值。</p>
+      <StockAnalysisNav :tscode="tscode" />
       <div class="search-line">
         <input v-model="inputCode" placeholder="请输入股票代码" @keyup.enter="queryCard">
         <button :disabled="loading" @click="queryCard">
-          获取财务卡片
+          更新财务图表
         </button>
         <router-link class="table-link" :to="`/stock/${encodeURIComponent(inputCode)}`">
           返回财务表
         </router-link>
       </div>
-      <p>本次检索时间：{{ queriedAt }}，如30秒内未展示相应卡片，请确认本地后端和数据库数据。</p>
+      <p>检索时间：{{ queriedAt }} · 财报日期见各图横轴；估值日期见估值图。各季度利润和现金流为年初累计数，不能与完整年报直接比较。</p>
       <p>本次查询代码：<b>{{ cardData?.tsCode || inputCode }}</b>，股票名称：<b>{{ stockTitle }}</b>，股票上市时间：{{ listDate }}</p>
       <p class="industry-line">{{ industryTitle }}</p>
       <label class="period-toggle">
@@ -1083,7 +1084,7 @@ onBeforeUnmount(() => {
         显示全部季度数据
       </label>
       <p class="period-hint">
-        {{ showAllPeriods ? '当前显示全部财报期间。' : '当前仅显示历年12月31日年报数据，并保留今年最新季度。' }}
+        {{ showAllPeriods ? '当前显示全部财报期间。' : '当前仅显示完整年报；季度数据请切换查看，同期比较。' }}
       </p>
     </header>
 
@@ -1091,13 +1092,14 @@ onBeforeUnmount(() => {
       <strong>{{ status || '本地数据不完整' }}</strong>
       <template v-if="missingModules.length">
         <p>缺失模块：{{ missingModules.map(item => moduleLabels[item] || item).join('、') }}</p>
-        <div class="commands">
-          <code v-for="item in missingModules" :key="item">{{ syncCommand(item) }}</code>
-        </div>
+        <p><router-link to="/sync">前往数据同步 →</router-link> · 全量同步可补齐已支持的模块；字段仍缺失时核对数据源和模型。</p>
+        <details><summary>查看模块与命令说明</summary><div class="commands"><code v-for="item in missingModules" :key="item">{{ syncCommand(item) }}</code></div></details>
         <p>同步需要可用的 TUSHARE_TOKEN 和相应接口权限；页面不会自动补数或添加伪数据。</p>
       </template>
     </section>
 
+    <StockReports :tscode="tscode" />
+    <section class="research-links"><router-link :to="`/compare?codes=${encodeURIComponent(tscode)}`">比 · 添加同业比较 →</router-link><a href="#valuation-lab">算 · 调整估值假设 ↓</a><router-link to="/methodology">查看完整方法论 →</router-link></section>
     <section class="chart-report">
       <article
         v-for="spec in chartSpecs"
@@ -1139,10 +1141,11 @@ onBeforeUnmount(() => {
               </tr>
             </tbody>
           </table>
-          <div v-if="spec.readingGuide?.length" class="reading-guide">
-            <h3>阅读顺序与解读要点</h3>
-            <p v-for="line in spec.readingGuide" :key="line">{{ line }}</p>
-          </div>
+
+        </div>
+        <div v-if="spec.readingGuide?.length" class="reading-guide">
+          <h3>怎么看 · 怎么用</h3>
+          <p v-for="line in spec.readingGuide" :key="line">{{ line }}</p>
         </div>
       </article>
       <div v-if="!hasFinanceData && !loading" class="empty-panel">
@@ -1153,285 +1156,23 @@ onBeforeUnmount(() => {
       </div>
     </section>
 
+    <ValuationLab :data="cardData" />
   </main>
 </template>
 
 <style scoped>
-.report-page {
-  background: #fff;
-  color: #111;
-  font-family: Arial, 'Microsoft YaHei', sans-serif;
-  min-height: 100%;
-  overflow-y: auto;
-  padding: 8px 0 24px;
-}
-
-.report-header {
-  margin: 0 auto;
-  text-align: center;
-  width: min(1000px, calc(100vw - 20px));
-}
-
-.report-header h1 {
-  font-size: 16px;
-  line-height: 1.4;
-  margin-bottom: 6px;
-}
-
-.search-line {
-  align-items: center;
-  display: flex;
-  gap: 0;
-  justify-content: center;
-  margin-bottom: 6px;
-}
-
-.search-line input {
-  border: 1px solid #999;
-  border-radius: 0;
-  font-size: 13px;
-  height: 26px;
-  padding: 0 8px;
-  width: 260px;
-}
-
-.search-line button,
-.table-link {
-  align-items: center;
-  background: #efefef;
-  border: 1px solid #777;
-  border-left: 0;
-  border-radius: 0;
-  color: #111;
-  cursor: pointer;
-  display: inline-flex;
-  font-size: 13px;
-  font-weight: 700;
-  height: 26px;
-  justify-content: center;
-  min-width: 120px;
-  padding: 0 10px;
-  text-decoration: none;
-}
-
-.search-line button:disabled {
-  color: #888;
-  cursor: not-allowed;
-}
-
-.report-header p {
-  font-size: 16px;
-  line-height: 1.45;
-}
-
-.industry-line {
-  color: #333;
-  font-size: 13px !important;
-}
-
-.period-toggle {
-  align-items: center;
-  display: inline-flex;
-  gap: 6px;
-  font-size: 13px;
-  margin-top: 6px;
-}
-
-.period-toggle input {
-  height: 14px;
-  width: 14px;
-}
-
-.period-hint {
-  color: #555;
-  font-size: 12px !important;
-}
-
-.notice {
-  background: #fff8ec;
-  border: 1px solid #f5c27a;
-  color: #8a4a00;
-  font-size: 13px;
-  margin: 10px auto 0;
-  padding: 10px 12px;
-  width: min(1000px, calc(100vw - 20px));
-}
-
-.notice p {
-  margin-top: 5px;
-}
-
-.commands {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  justify-content: center;
-  margin-top: 8px;
-}
-
-code {
-  background: #ffe8c2;
-  border-radius: 3px;
-  color: #6d3200;
-  padding: 3px 6px;
-}
-
-.chart-report {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  margin: 8px auto 0;
-  row-gap: 10px;
-  width: min(1000px, calc(100vw - 20px));
-}
-
-.chart-card {
-  min-width: 0;
-  width: 100%;
-}
-
-.chart-block {
-  background: #fff;
-  height: 430px;
-  min-width: 0;
-  width: 100%;
-}
-
-.pie-chart .chart-block {
-  height: 360px;
-}
-
-.wide {
-  grid-column: 1 / -1;
-}
-
-.wide .chart-block {
-  height: 500px;
-}
-
-.chart-explain-bar {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: -22px;
-  padding-right: 24px;
-  position: relative;
-  z-index: 1;
-}
-
-.chart-explain-toggle {
-  background: #f5f5f5;
-  border: 1px solid #aaa;
-  border-radius: 2px;
-  color: #333;
-  cursor: pointer;
-  font-size: 12px;
-  height: 24px;
-  line-height: 22px;
-  padding: 0 10px;
-}
-
-.chart-explain-toggle:hover {
-  background: #eee;
-}
-
-.chart-field-table {
-  background: #fafafa;
-  border: 1px solid #d8d8d8;
-  color: #333;
-  font-size: 13px;
-  line-height: 1.6;
-  margin: 8px 24px 4px;
-  padding: 8px 10px;
-}
-
-.empty-panel {
-  align-items: center;
-  border: 1px solid #ddd;
-  color: #666;
-  display: flex;
-  font-size: 15px;
-  grid-column: 1 / -1;
-  height: 180px;
-  justify-content: center;
-}
-
-.chart-field-table table {
-  border-collapse: collapse;
-  font-size: 11px;
-  line-height: 1.45;
-  width: 100%;
-}
-
-.chart-field-table th,
-.chart-field-table td {
-  border: 1px solid #d8d8d8;
-  padding: 6px 8px;
-  text-align: left;
-  vertical-align: top;
-}
-
-.chart-field-table th {
-  background: #f5f5f5;
-  text-align: center;
-}
-
-.chart-field-table td:first-child {
-  font-weight: 700;
-  white-space: nowrap;
-  width: 140px;
-}
-
-.chart-field-table code {
-  background: transparent;
-  color: #333;
-  font-family: Consolas, 'Courier New', monospace;
-  padding: 0;
-}
-
-.reading-guide {
-  border-top: 1px dashed #d0d0d0;
-  margin-top: 8px;
-  padding-top: 8px;
-}
-
-.reading-guide h3 {
-  font-size: 13px;
-  margin-bottom: 4px;
-}
-
-.reading-guide p {
-  font-size: 12px;
-  line-height: 1.6;
-}
-
-.report-footer {
-  color: #333;
-  font-size: 13px;
-  margin: 16px auto 0;
-  text-align: center;
-  width: min(1000px, calc(100vw - 20px));
-}
-
-.report-footer a {
-  color: #1d4ed8;
-}
-
-@media (max-width: 760px) {
-  .chart-report {
-    grid-template-columns: 1fr;
-  }
-
-  .wide {
-    grid-column: 1;
-  }
-
-  .search-line {
-    flex-wrap: wrap;
-  }
-
-  .search-line button,
-  .table-link {
-    border-left: 1px solid #777;
-    margin-top: 4px;
-  }
-}
+.report-page{max-width:1280px;margin:auto;padding:32px 24px 60px;color:#102a43;font-family:system-ui,sans-serif;min-height:100%}
+.report-header{padding:28px;background:#eef5f3;border:1px solid #dbe4ee;border-radius:18px}
+.report-header>a{font-size:13px;color:#0f766e}.report-header h1{font-size:clamp(26px,4vw,36px);margin:18px 0 12px;letter-spacing:-.03em}
+.report-header p{font-size:13px;color:#64748b;line-height:1.8;margin:12px 0}.report-header :deep(.analysis-nav){margin:24px 0}
+.search-line{display:flex;gap:12px;align-items:center;flex-wrap:wrap;margin:20px 0}.search-line input{border:1px solid #cbd5e1;background:white;border-radius:8px;padding:12px 16px;font-size:14px;max-width:100%}
+.search-line button,.table-link{border:0;border-radius:8px;background:#0f766e;color:white;font-size:13px;padding:12px 16px;text-decoration:none;cursor:pointer}.table-link{background:white;color:#0f766e;border:1px solid #cbd5e1}.search-line button:disabled{opacity:.5}
+.period-toggle{display:inline-flex;align-items:center;gap:8px;font-size:14px;cursor:pointer}.period-toggle input{accent-color:#0f766e}.period-hint{font-size:12px!important}
+.notice{margin:20px 0;padding:20px;border:1px solid #ecd4a0;border-radius:12px;background:#fff8eb;color:#8a4a00;font-size:13px;line-height:1.8}.commands{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}code{background:#f1f5f9;padding:3px 6px;border-radius:4px;overflow-wrap:anywhere}
+.research-links{display:flex;gap:24px;flex-wrap:wrap;margin:24px 0}.research-links a{color:#0f766e;font-size:14px}
+.chart-report{display:grid;grid-template-columns:1fr 1fr;gap:24px}.chart-card{min-width:0;border:1px solid #dbe4ee;border-radius:16px;background:white;overflow:hidden;padding-top:12px}.chart-block{height:430px;width:100%;min-width:0}.pie-chart .chart-block{height:360px}.wide{grid-column:1/-1}.wide .chart-block{height:440px}
+.chart-explain-bar{display:flex;justify-content:flex-end;flex-wrap:wrap;gap:8px;padding:0 20px}.chart-explain-toggle{padding:8px 12px;background:#f8fafc;color:#334e68;border:1px solid #cbd5e1;border-radius:6px;cursor:pointer;font-size:12px}
+.chart-field-table{margin:16px 20px;background:#f8fafc;padding:12px;border:1px solid #e2e8f0;border-radius:8px;overflow:auto;font-size:12px}.chart-field-table table{border-collapse:collapse;width:100%;min-width:500px}.chart-field-table th,.chart-field-table td{padding:10px;text-align:left;border-bottom:1px solid #e2e8f0}
+.reading-guide{padding:18px 20px;background:#f0f7f5;border-radius:10px;margin:16px;line-height:1.8;color:#334e68;font-size:13px}.reading-guide h3{font-size:14px;margin:0 0 8px}.reading-guide p+p{margin-top:6px}.empty-panel{padding:40px;color:#64748b;text-align:center;border:1px dashed #cbd5e1;border-radius:12px}
+@media(max-width:760px){.report-page{padding:16px}.report-header{padding:20px}.chart-report{grid-template-columns:1fr;gap:16px}.wide{grid-column:auto}.wide .chart-block{height:360px}.chart-block{height:330px}.search-line{gap:8px}}
 </style>

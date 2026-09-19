@@ -24,14 +24,6 @@ const items: NavItem[] = [
     route: tscode => `/stock/${encodeURIComponent(tscode)}`,
   },
   {
-    key: 'card',
-    label: '财务卡片',
-    desc: '11+ 图表',
-    icon: '02',
-    accent: '#2563eb',
-    route: tscode => `/stock/${encodeURIComponent(tscode)}/card`,
-  },
-  {
     key: 'cashflow',
     label: '现金流',
     desc: '6 张图',
@@ -41,9 +33,9 @@ const items: NavItem[] = [
   },
   {
     key: 'income',
-    label: '利润表',
-    desc: '5 张图',
-    icon: '04',
+    label: '财务研究',
+    desc: '三表 · 报告 · 估值',
+    icon: '02',
     accent: '#0284c7',
     route: tscode => `/stock/${encodeURIComponent(tscode)}/income`,
   },
@@ -94,7 +86,7 @@ const navItems = computed(() =>
 <style scoped lang="scss">
 .analysis-nav {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 12px;
 }
 
@@ -123,19 +115,19 @@ const navItems = computed(() =>
     border-color: color-mix(in srgb, var(--accent) 36%, #bfdbfe);
   }
 
-  &.router-link-active {
+  &.router-link-exact-active {
     color: white;
     background: linear-gradient(135deg, var(--accent), color-mix(in srgb, var(--accent) 70%, #0f172a));
     border-color: transparent;
     box-shadow: 0 20px 38px color-mix(in srgb, var(--accent) 24%, rgba(15, 23, 42, 0.28));
   }
 
-  &.router-link-active .nav-icon {
+  &.router-link-exact-active .nav-icon {
     background: rgba(255, 255, 255, 0.16);
     color: white;
   }
 
-  &.router-link-active small {
+  &.router-link-exact-active small {
     color: rgba(255, 255, 255, 0.76);
   }
 }

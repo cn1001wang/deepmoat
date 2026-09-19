@@ -466,17 +466,33 @@ def ensure_stock_company_schema():
     ALTER for columns that have grown beyond their original sizes.
     """
     with engine.begin() as conn:
-        row = conn.execute(
+        rows = conn.execute(
             text(
                 """
-                SELECT character_maximum_length
+                SELECT column_name, data_type, character_maximum_length
                 FROM information_schema.columns
-                WHERE table_name = 'stock_company' AND column_name = 'office'
+                WHERE table_schema = current_schema()
+                  AND table_name = 'stock_company'
+                  AND column_name IN (
+                      'office', 'introduction', 'main_business', 'business_scope'
+                  )
                 """
             )
-        ).fetchone()
-        if row and row[0] is not None and int(row[0]) < 500:
+        ).fetchall()
+        columns = {row[0]: (row[1], row[2]) for row in rows}
+
+        office = columns.get("office")
+        if office and office[1] is not None and int(office[1]) < 500:
             conn.execute(text("ALTER TABLE stock_company ALTER COLUMN office TYPE varchar(500)"))
+
+        for column_name in ("introduction", "main_business", "business_scope"):
+            column = columns.get(column_name)
+            if column and column[0] != "text":
+                conn.execute(
+                    text(
+                        f"ALTER TABLE stock_company ALTER COLUMN {column_name} TYPE text"
+                    )
+                )
 
 
 def fetch_index_member():

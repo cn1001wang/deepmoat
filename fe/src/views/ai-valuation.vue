@@ -16,6 +16,14 @@ const modelUsed = ref('')
 const generatedAt = ref('')
 const savedPath = ref('')
 const error = ref('')
+const AI_CONFIG_STORAGE_KEY = 'deepmoat-ai-connection'
+const apiUrl = ref('')
+const apiKey = ref('')
+const model = ref('')
+
+loadCachedAIConfig()
+
+watch([apiUrl, apiKey, model], cacheAIConfig)
 
 const stockName = computed(() => cardData.value?.stock?.name || props.tscode)
 const summaryLine = computed(() =>
@@ -27,18 +35,19 @@ const summaryLine = computed(() =>
 )
 
 const latestPoint = computed(() => cardData.value?.financeSeries.at(-1) ?? null)
+const latestValuation = computed(() => cardData.value?.valuationSeries.at(-1) ?? null)
 const summaryStats = computed(() => [
   {
     label: '收盘价',
-    value: formatDecimal(latestPoint.value?.close, 2),
+    value: formatDecimal(latestValuation.value?.close, 2),
   },
   {
     label: 'PE(TTM)',
-    value: formatDecimal(latestPoint.value?.pe, 1),
+    value: formatDecimal(latestValuation.value?.pe, 1),
   },
   {
     label: 'PB',
-    value: formatDecimal(latestPoint.value?.pb, 2),
+    value: formatDecimal(latestValuation.value?.pb, 2),
   },
   {
     label: '最新财报期',
@@ -72,18 +81,56 @@ async function loadData() {
 }
 
 async function handleGenerate() {
+  const trimmedUrl = apiUrl.value.trim()
+  const trimmedKey = apiKey.value.trim()
+  const trimmedModel = model.value.trim()
+  if ((trimmedUrl && !trimmedKey) || (!trimmedUrl && trimmedKey)) {
+    error.value = 'URL 和 Key 需要同时填写；全部留空时使用后端 .env 配置。'
+    return
+  }
+
   generating.value = true
   error.value = ''
   savedPath.value = ''
   try {
-    const res = await generateValuation(props.tscode)
+    const res = await generateValuation(props.tscode, {
+      apiUrl: trimmedUrl,
+      apiKey: trimmedKey,
+      model: trimmedModel,
+    })
     analysisContent.value = res.data.analysis
     modelUsed.value = res.data.model_used
     generatedAt.value = res.data.generated_at
   } catch (e: any) {
-    error.value = e?.response?.data?.message || e?.message || '生成失败，请检查 AI 配置'
+    error.value = e?.response?.data?.message
+      || e?.response?.data?.detail
+      || e?.message
+      || '生成失败，请检查 AI 配置'
   } finally {
     generating.value = false
+  }
+}
+
+function loadCachedAIConfig() {
+  try {
+    const cached = JSON.parse(localStorage.getItem(AI_CONFIG_STORAGE_KEY) || '{}')
+    apiUrl.value = typeof cached.apiUrl === 'string' ? cached.apiUrl : ''
+    apiKey.value = typeof cached.apiKey === 'string' ? cached.apiKey : ''
+    model.value = typeof cached.model === 'string' ? cached.model : ''
+  } catch {
+    // 缓存损坏或浏览器禁用本地存储时使用空配置。
+  }
+}
+
+function cacheAIConfig() {
+  try {
+    localStorage.setItem(AI_CONFIG_STORAGE_KEY, JSON.stringify({
+      apiUrl: apiUrl.value,
+      apiKey: apiKey.value,
+      model: model.value,
+    }))
+  } catch {
+    // 浏览器禁用本地存储时仍允许使用当前页面中的配置。
   }
 }
 
@@ -220,6 +267,45 @@ function escapeHtml(text: string) {
     <div v-if="loading" class="loading">加载基础数据中...</div>
 
     <div v-else class="content">
+      <section class="ai-config">
+        <div class="config-heading">
+          <div>
+            <h2>OpenAI 兼容接口</h2>
+            <p>配置自动保存在当前浏览器中；全部留空则使用后端 .env。</p>
+          </div>
+          <span class="cache-tag">本机缓存</span>
+        </div>
+        <div class="config-fields">
+          <label>
+            <span>API URL</span>
+            <input
+              v-model="apiUrl"
+              type="url"
+              autocomplete="url"
+              placeholder="https://api.openai.com/v1/chat/completions"
+            >
+          </label>
+          <label>
+            <span>API Key</span>
+            <input
+              v-model="apiKey"
+              type="password"
+              autocomplete="off"
+              placeholder="sk-..."
+            >
+          </label>
+          <label>
+            <span>Model</span>
+            <input
+              v-model="model"
+              type="text"
+              autocomplete="off"
+              placeholder="留空使用后端默认模型"
+            >
+          </label>
+        </div>
+      </section>
+
       <div class="action-bar">
         <button
           class="btn-generate"
@@ -256,7 +342,7 @@ function escapeHtml(text: string) {
 
       <div v-if="!analysisContent && !generating && !error" class="empty-state">
         <p>点击上方按钮，AI 将基于该股票近 5 年财务数据生成估值分析报告。</p>
-        <p class="hint">需要在后端 .env 中配置 AI_API_URL 和 AI_API_KEY。</p>
+        <p class="hint">可使用上方浏览器缓存配置，也可使用后端 .env 配置。</p>
       </div>
     </div>
   </div>
@@ -350,6 +436,77 @@ function escapeHtml(text: string) {
   flex-wrap: wrap;
   gap: 12px;
   margin-bottom: 20px;
+}
+
+.ai-config {
+  margin-bottom: 20px;
+  padding: 18px;
+  background: linear-gradient(180deg, #faf5ff, #fff);
+  border: 1px solid #ddd6fe;
+  border-radius: 18px;
+}
+
+.config-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  align-items: flex-start;
+  margin-bottom: 14px;
+
+  h2 {
+    margin: 0;
+    font-size: 16px;
+    color: #312e81;
+  }
+
+  p {
+    margin: 5px 0 0;
+    font-size: 12px;
+    color: #64748b;
+  }
+}
+
+.cache-tag {
+  flex: none;
+  padding: 4px 9px;
+  color: #6d28d9;
+  background: #ede9fe;
+  border-radius: 999px;
+  font-size: 11px;
+}
+
+.config-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(220px, 0.65fr) minmax(180px, 0.5fr);
+  gap: 12px;
+
+  label,
+  span {
+    display: block;
+  }
+
+  span {
+    margin-bottom: 6px;
+    color: #475569;
+    font-size: 12px;
+    font-weight: 600;
+  }
+
+  input {
+    box-sizing: border-box;
+    width: 100%;
+    padding: 10px 12px;
+    color: #0f172a;
+    background: white;
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    outline: none;
+
+    &:focus {
+      border-color: #7c3aed;
+      box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.12);
+    }
+  }
 }
 
 .btn-generate,
@@ -540,6 +697,10 @@ function escapeHtml(text: string) {
 }
 
 @media (max-width: 640px) {
+  .config-fields {
+    grid-template-columns: 1fr;
+  }
+
   .hero-stats {
     grid-template-columns: 1fr;
   }

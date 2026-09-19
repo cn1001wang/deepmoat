@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { AllCommunityModule, ModuleRegistry } from 'ag-grid-community'
+ModuleRegistry.registerModules([AllCommunityModule])
 import type { ColDef, ColumnVisibleEvent, FilterChangedEvent, GridReadyEvent } from 'ag-grid-community'
 import type { AnnualMetricSeries, Stock } from '@/api/finance'
 import { AgGridVue } from 'ag-grid-vue3'
@@ -70,6 +72,7 @@ function onGridReady(params: GridReadyEvent) {
     }
   }
 
+  params.api.applyColumnState({ state: [{ colId: 'name', hide: false, pinned: 'left' }, { colId: 'tsCode', hide: false, pinned: 'left' }] })
   updateHiddenColumnIdsFromGrid()
 }
 
@@ -78,6 +81,7 @@ function onColumnVisible(_event: ColumnVisibleEvent) {
 }
 
 function toggleColumnVisibility(columnId: string, visible: boolean) {
+  if (columnId === 'name' || columnId === 'tsCode') return
   if (!gridApi.value)
     return
   gridApi.value.setColumnsVisible([columnId], visible)
@@ -484,6 +488,8 @@ const columnDefs: ColDef[] = [
   {
     headerName: '股票名称',
     field: 'name',
+    pinned: 'left',
+    lockVisible: true,
     width: 120,
     filter: 'agTextColumnFilter', // 显式指定文本过滤
     filterParams: {
@@ -508,6 +514,8 @@ const columnDefs: ColDef[] = [
   {
     headerName: '股票代码',
     field: 'tsCode',
+    pinned: 'left',
+    lockVisible: true,
     width: 120,
     filter: 'agTextColumnFilter', // 显式指定文本过滤
     filterParams: {
@@ -768,6 +776,7 @@ function showAllColumns() {
           <input
             type="checkbox"
             :checked="column.visible"
+            :disabled="column.id === 'name' || column.id === 'tsCode'"
             @change="toggleColumnVisibility(column.id, ($event.target as HTMLInputElement).checked)"
           >
           <span>{{ column.headerName }}</span>

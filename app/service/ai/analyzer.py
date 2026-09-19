@@ -21,6 +21,9 @@ async def generate_valuation(
     ts_code: str,
     db: Session,
     mode: AnalysisMode | None = None,
+    api_url: str | None = None,
+    api_key: str | None = None,
+    model: str | None = None,
 ) -> dict:
     """生成单股票估值分析报告。
 
@@ -35,10 +38,16 @@ async def generate_valuation(
         user_prompt = build_user_prompt(financial_context, effective_mode)
 
         logger.info("[AI] valuation ts_code=%s mode=%s", ts_code, effective_mode.value)
-        analysis_text = await chat(system_prompt, user_prompt)
+        analysis_text = await chat(
+            system_prompt,
+            user_prompt,
+            model=model,
+            api_url=api_url,
+            api_key=api_key,
+        )
     except AIConfigError:
         return {
-            "analysis": "AI 服务未配置。请在 .env 中设置 AI_API_URL 和 AI_API_KEY。",
+            "analysis": "AI 服务未配置。请在页面填写 OpenAI 兼容 URL 和 Key，或在 .env 中设置 AI_API_URL 和 AI_API_KEY。",
             "model_used": "none",
             "mode_used": effective_mode.value,
             "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
@@ -46,7 +55,7 @@ async def generate_valuation(
 
     return {
         "analysis": analysis_text,
-        "model_used": settings.AI_API_MODEL,
+        "model_used": model or settings.AI_API_MODEL,
         "mode_used": effective_mode.value,
         "generated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
     }

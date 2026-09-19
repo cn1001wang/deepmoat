@@ -75,7 +75,9 @@ description: DeepMoat 投资研究核心技能。基于价值投资体系 v2，�
 ### 7. 跟踪 / 监控
 
 - 触发词：跟踪、监控、更新、复查、re-score
-- 路由：`deepmoat-local-data -> 筛选模式`（比对模式：对比上次评分，输出变化）
+- 个股财报更新/论点复查：沿用原报告模式，读取上次假设，输出原/新预测、证据变化与失效条件；默认数据层遵循阶段 0。
+- 批量评分跟踪：筛选比对模式，数据层遵循阶段 0。
+- 补充规则见 [references/full-link-integration.md](references/full-link-integration.md)。
 
 ## 各模式要点
 
@@ -134,6 +136,10 @@ uv run python .agents/skills/deepmoat-research/render_value_report_charts.py <�
 
 验收规则：正式报告必须出现图表区块；图片链接可打开且用相对路径；图表与正文结论口径一致。
 
+## 全链路研究补充
+
+结构化研报、深度估值与财报更新时读取 [references/full-link-integration.md](references/full-link-integration.md)：应用竞争矩阵、同业选择、证据日期、三表/DCF 校验和可证伪论点规则。保留 v2 主线与现有输出模式；技术面按需启用。
+
 ## 共享硬规则
 
 - 默认不并行触发多模式，避免重复输出。
@@ -147,6 +153,8 @@ uv run python .agents/skills/deepmoat-research/render_value_report_charts.py <�
 > ⚠️ 本 skill 产出仅供教育和研究用途，不构成投资建议。角色化表达仅为分析框架，不代表真实人物对个股的实际发言。投资决策由用户自行承担。
 
 ## references 索引
+
+- [full-link-integration.md](references/full-link-integration.md)：Trae 1.0.3 适配、证据契约、竞争/同业、财报更新与论点复查
 
 - [screening-rules.md](references/screening-rules.md)：排雷规则 + 4 策略模板筛选条件 + 参数接口
 - [scoring-model.md](references/scoring-model.md)：4 模式 100 分制评分模型 + 结论分类

@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { AllCommunityModule, ModuleRegistry } from 'ag-grid-community'
+ModuleRegistry.registerModules([AllCommunityModule])
 import type {
   ColDef,
   ColGroupDef,

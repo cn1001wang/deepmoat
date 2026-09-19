@@ -2,7 +2,6 @@
 import type { FinanceCardPoint, FinanceCardResponse } from '@/api/finance'
 import { computed, ref, watch } from 'vue'
 import TsCodeTable from '@/components/TsCodeTable.vue'
-import StockAnalysisNav from '@/components/StockAnalysisNav.vue'
 import { getFinanceCard } from '@/api/finance'
 
 const props = defineProps<{ tscode: string }>()
@@ -23,54 +22,46 @@ interface AnalysisEntry {
 
 const analysisEntries = computed<AnalysisEntry[]>(() => [
   {
-    key: 'card',
-    title: '财务卡片',
-    subtitle: '从估值、盈利、资产结构到主营构成的一页式总览',
-    route: `/stock/${encodeURIComponent(props.tscode)}/card`,
-    accent: '#2563eb',
-    count: '11+ 图表',
-    highlights: ['估值与周期位置', '盈利能力', '资产与资本结构'],
-  },
-  {
-    key: 'cashflow',
-    title: '现金流质量',
-    subtitle: '把 OCF、FCF、收现比和资本开支放到一张图谱里看清楚',
-    route: `/stock/${encodeURIComponent(props.tscode)}/cashflow`,
-    accent: '#059669',
-    count: '6 张图',
-    highlights: ['OCF vs 净利润', 'FCF 走势', '收现比'],
+    key: 'risk',
+    title: '先排雷',
+    subtitle: '先回答能不能活下来，再讨论增长和价格。检查杠杆、偿债和资产质量。',
+    route: `/stock/${encodeURIComponent(props.tscode)}/balance`,
+    accent: '#c2410c',
+    count: '01 · 生存底线',
+    highlights: ['有息负债与现金覆盖', '商誉及资产质量', '极端年份承压能力'],
   },
   {
     key: 'income',
-    title: '利润表分析',
-    subtitle: '看收入、利润率、费用率和 ROE 背后的经营趋势',
+    title: '再看好生意',
+    subtitle: '从十年趋势判断利润来自哪里、增长是否可持续、资本回报是否真实。',
     route: `/stock/${encodeURIComponent(props.tscode)}/income`,
     accent: '#0284c7',
-    count: '5 张图',
-    highlights: ['营收净利趋势', '费用率拆解', '利润质量'],
+    count: '02 · 盈利与成长',
+    highlights: ['营收与扣非净利', 'ROE / ROIC 持续性', '毛利率与费用率'],
   },
   {
-    key: 'balance',
-    title: '资产负债表',
-    subtitle: '识别轻重资产、杠杆水平、偿债能力和资产质量风险',
-    route: `/stock/${encodeURIComponent(props.tscode)}/balance`,
-    accent: '#c2410c',
-    count: '5 张图',
-    highlights: ['资产结构', '负债结构', '现金覆盖债务'],
+    key: 'cashflow',
+    title: '用现金验证',
+    subtitle: '利润表可以讲故事，现金流更接近真相；检验利润含金量和再投资需求。',
+    route: `/stock/${encodeURIComponent(props.tscode)}/cashflow`,
+    accent: '#059669',
+    count: '03 · 现金流质量',
+    highlights: ['OCF / 净利润', '自由现金流', '收现比与资本开支'],
   },
   {
     key: 'ai-valuation',
-    title: 'AI 估值卡片',
-    subtitle: '调用外部 LLM 生成可保存的 Markdown 估值分析草稿',
+    title: '最后谈价格',
+    subtitle: '在质量判断之后做多模型估值，写清假设、安全边际和证伪条件。',
     route: `/stock/${encodeURIComponent(props.tscode)}/ai-valuation`,
     accent: '#7c3aed',
-    count: 'Markdown',
-    highlights: ['自动生成分析', '支持保存为 .md', '适合二次编辑'],
+    count: '04 · 估值与跟踪',
+    highlights: ['多情景估值', '当前价隐含预期', '结论失效条件'],
   },
 ])
 
 const sortedSeries = computed(() => [...(cardData.value?.financeSeries ?? [])])
 const latestPoint = computed(() => sortedSeries.value.at(-1) ?? null)
+const latestValuation = computed(() => cardData.value?.valuationSeries.at(-1) ?? null)
 const latestAnnualPoint = computed(() => {
   const annual = [...sortedSeries.value].reverse().find(point => point.period.endsWith('-12-31'))
   return annual ?? latestPoint.value
@@ -88,16 +79,16 @@ const stockMeta = computed(() =>
 
 const heroStats = computed(() => [
   {
-    label: latestPoint.value?.valuationDate ? `收盘价(${latestPoint.value.valuationDate})` : '收盘价',
-    value: formatDecimal(latestPoint.value?.close, 2, '--'),
+    label: latestValuation.value?.tradeDate ? `收盘价(${latestValuation.value.tradeDate})` : '收盘价',
+    value: formatDecimal(latestValuation.value?.close, 2, '--'),
   },
   {
     label: 'PE(TTM)',
-    value: formatDecimal(latestPoint.value?.pe, 1, '--'),
+    value: formatDecimal(latestValuation.value?.pe, 1, '--'),
   },
   {
     label: 'PB',
-    value: formatDecimal(latestPoint.value?.pb, 2, '--'),
+    value: formatDecimal(latestValuation.value?.pb, 2, '--'),
   },
   {
     label: '最新财报期',
@@ -193,7 +184,7 @@ function formatDecimal(value: number | null | undefined, digits = 2, fallback = 
 function formatPercent(value: number | null | undefined) {
   if (value == null)
     return '--'
-  return `${(value * 100).toFixed(1)}%`
+  return `${value.toFixed(1)}%`
 }
 
 function formatRatio(value: number | null | undefined) {
@@ -211,7 +202,7 @@ function formatRatio(value: number | null | undefined) {
         <h1>{{ stockName }}</h1>
         <p class="hero-meta">{{ stockMeta }}</p>
         <p class="hero-desc">
-          从这里进入财务卡片、三表分析和 AI 估值。下方保留原始财务指标表，方便在图表和明细之间来回切换。
+          按投资体系依次完成排雷、三表验证、成长与护城河判断，最后才谈估值。每一步都要留下可验证或推翻结论的证据。
         </p>
       </div>
       <div class="hero-stats">
@@ -225,8 +216,6 @@ function formatRatio(value: number | null | undefined) {
         </div>
       </div>
     </section>
-
-    <StockAnalysisNav :tscode="tscode" />
 
     <div v-if="loading" class="state-card">正在加载个股工作台...</div>
     <div v-else-if="error" class="state-card state-error">{{ error }}</div>
@@ -247,11 +236,11 @@ function formatRatio(value: number | null | undefined) {
       <section class="entry-section">
         <div class="section-heading">
           <div>
-            <p class="section-kicker">入口导航</p>
-            <h2>围绕一只股票的 5 个分析页面</h2>
+            <p class="section-kicker">研究路径</p>
+            <h2>按顺序回答四个问题</h2>
           </div>
           <p class="section-copy">
-            当前入口页会把图表页和指标表放在一起，适合先扫一眼，再按问题深入。
+            不从某一张表直接下结论。先排除致命风险，再确认赚钱质量，最后用价格校准判断。
           </p>
         </div>
 
@@ -284,18 +273,10 @@ function formatRatio(value: number | null | undefined) {
         <p>这些页面仍可访问，但部分图表可能出现空值。缺失标识: {{ missingModules.join('、') }}</p>
       </section>
 
-      <section class="table-panel">
-        <div class="section-heading">
-          <div>
-            <p class="section-kicker">原始明细</p>
-            <h2>财务指标表</h2>
-          </div>
-          <p class="section-copy">
-            保留查询、备注与标签功能，方便把图形化结论回落到具体财务项目。
-          </p>
-        </div>
+      <details class="table-panel">
+        <summary><span><b>原始财务指标</b><small>核对口径、编辑备注与标签</small></span><span>展开明细 ↓</span></summary>
         <TsCodeTable :tscode="tscode" />
-      </section>
+      </details>
     </template>
   </div>
 </template>
@@ -399,6 +380,21 @@ function formatRatio(value: number | null | undefined) {
   background: #fff4f2;
   border-color: #fecdca;
 }
+
+.table-panel summary {
+  display: flex;
+  justify-content: space-between;
+  gap: 18px;
+  align-items: center;
+  cursor: pointer;
+  color: #102a43;
+
+  span:first-child { display: grid; gap: 5px; }
+  b { font-size: 18px; }
+  small { color: #64748b; }
+}
+
+.table-panel[open] summary { margin-bottom: 20px; }
 
 .snapshot-grid {
   display: grid;

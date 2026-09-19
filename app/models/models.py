@@ -1,4 +1,4 @@
-from sqlalchemy import Column, String, Float, Integer, UniqueConstraint
+from sqlalchemy import Column, String, Float, Integer, Text, UniqueConstraint
 from app.db.session import Base
 
 class SwIndustry(Base):
@@ -116,13 +116,13 @@ class StockCompany(Base):
 
     province = Column(String(50))
     city = Column(String(50))
-    introduction = Column(String(2000))
+    introduction = Column(Text)
 
     website = Column(String(200))
     email = Column(String(100))
     office = Column(String(500))
-    main_business = Column(String(2000))
-    business_scope = Column(String(2000))
+    main_business = Column(Text)
+    business_scope = Column(Text)
 
     employees = Column(Integer)
     def to_dict(self):

@@ -1,7 +1,18 @@
-import { FileSystemIconLoader } from '@iconify/utils/lib/loader/node-loaders'
-import presetIcons from '@unocss/preset-icons'
+import { readFile } from 'node:fs/promises'
+import { resolve } from 'node:path'
+
+// Keep optional repository SVG collections without importing an undeclared
+// transitive dependency. Unknown names return undefined to the icon preset.
+function FileSystemIconLoader(directory: string, transform: (svg: string) => string) {
+  return async (name: string) => {
+    if (!/^[a-zA-Z0-9_-]+$/.test(name)) return undefined
+    try { return transform(await readFile(resolve(directory, `${name}.svg`), 'utf8')) }
+    catch { return undefined }
+  }
+}
 import {
   defineConfig,
+  presetIcons,
   presetAttributify,
   presetTypography,
   presetWind3,

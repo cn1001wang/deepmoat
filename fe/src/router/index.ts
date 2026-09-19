@@ -1,10 +1,13 @@
 import type { RouteRecordRaw } from 'vue-router'
 import { createRouter, createWebHistory } from 'vue-router'
-import FinanceStock from '@/views/finanace-stock.vue'
-import StockCard from '@/views/stock-card.vue'
-import StockList from '@/views/stock-list.vue'
+
+
+
 
 const routes: RouteRecordRaw[] = [
+  { path: '/methodology', component: () => import('@/views/methodology.vue') },
+  { path: '/sync', component: () => import('@/views/sync-center.vue') },
+  { path: '/compare', component: () => import('@/views/stock-compare.vue') },
   {
     path: '/',
     name: 'Home',
@@ -13,19 +16,18 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/stock/:tscode',
     name: 'FinanceStock',
-    component: FinanceStock,
+    component: () => import('@/views/finanace-stock.vue'),
     props: true,
   },
   {
     path: '/stock/:tscode/card',
     name: 'StockCard',
-    component: StockCard,
-    props: true,
+    redirect: to => `/stock/${to.params.tscode}`,
   },
   {
     path: '/StockList',
     name: 'StockList',
-    component: StockList,
+    component: () => import('@/views/stock-list.vue'),
   },
   {
     path: '/Industry',

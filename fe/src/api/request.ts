@@ -7,7 +7,7 @@ const request: AxiosInstance = axios.create({
   // behind its HTTPS/authentication boundary. Local development keeps the
   // existing standalone FastAPI address.
   baseURL: import.meta.env.VITE_API_BASE_URL || (import.meta.env.PROD ? '' : 'http://localhost:5005'),
-  timeout: 60000*60,
+  timeout: 30000,
 })
 async function requestHandler(config: InternalAxiosRequestConfig): Promise<InternalAxiosRequestConfig> {
   return config
@@ -36,8 +36,8 @@ function responseHandler(response: any): ResponseBody<any> | AxiosResponse<any> 
 function errorHandler(error: AxiosError): Promise<any> {
   console.log('HTTP ERROR:', error)
 
-  const { data, statusText } = error.response as AxiosResponse<ResponseBody>
-  ElMessage.error(data?.message || statusText)
+  const data = error.response?.data as (ResponseBody & { detail?: string }) | undefined
+  ElMessage.error(data?.message || data?.detail || error.message || '服务暂不可用')
 
   return Promise.reject(error)
 }

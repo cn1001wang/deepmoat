@@ -1,144 +1,57 @@
-<!--  -->
 <script setup lang="ts">
-import type { DailyBasic, FinaIndicator, IndustryTreeNode, Stock } from '@/api/finance'
-import dayjs from 'dayjs'
-import { onMounted, ref } from 'vue'
-import { buildIndustryTree, getAllUserStockData, getAnnualMetricTrends, getDailyBasic, getFinaIndicator, getIndexMember, getStockBasicAll, getStockCompany, getSWIndustry } from '@/api/finance'
+import type { Stock } from '@/api/finance'
+import { onMounted, ref, shallowRef } from 'vue'
+import { readMarketSnapshot, writeMarketSnapshot } from '@/utils/market-cache'
+import { getAllUserStockData, getAnnualMetricTrends, getDailyBasic, getFinaIndicator, getIndexMember, getStockBasicAll, getStockCompany } from '@/api/finance'
 import StockListTable from '@/components/StockListTable.vue'
-import { toFixed } from '@/utils'
-
-const stockList = ref<Stock[]>([])
-const industryTree = ref<IndustryTreeNode[]>([])
-/**
- * 对股票列表进行多级排序：
- * 1. l1Code (升序)
- * 2. l2Code (升序)
- * 3. l3Code (升序)
- * 4. tsCode (升序)
- */
-function sortStockList(stocks: Stock[]): Stock[] {
-  return [...stocks].sort((a, b) => {
-    // 1. 比较 l1Code
-    const res1 = (a.l1Code || '').localeCompare(b.l1Code || '')
-    if (res1 !== 0)
-      return res1
-
-    // 2. l1Code 相同时，比较 l2Code
-    const res2 = (a.l2Code || '').localeCompare(b.l2Code || '')
-    if (res2 !== 0)
-      return res2
-
-    // 3. l2Code 相同时，比较 l3Code
-    const res3 = (a.l3Code || '').localeCompare(b.l3Code || '')
-    if (res3 !== 0)
-      return res3
-
-    // 4. 全部相同时，按 tsCode 排序
-    return (a.tsCode || '').localeCompare(b.tsCode || '')
-  })
+const stockList = shallowRef<Stock[]>([]), loading = ref(false), loadingTrends = ref(false), status = ref(''), cachedAt = ref('')
+// IndexedDB accommodates the full market payload; Web Storage's small
+// quota otherwise silently defeats caching after enrichment.
+async function saveCache() {
+  const at = Date.now()
+  try { await writeMarketSnapshot({ at, rows: stockList.value }); cachedAt.value = new Date(at).toLocaleString() }
+  catch { status.value = [status.value, '本机缓存不可用，刷新时将重新加载。'].filter(Boolean).join(' ') }
 }
-/**
- * @param {boolean} disclosed - true: 确定已披露, false: 最近一期
- * @param {Date} d - 基准日期
- */
-function getPeriod(disclosed = false, d = new Date()) {
-  const y = d.getFullYear(); const m = d.getMonth() + 1; const md = m * 100 + d.getDate()
-
-  if (disclosed) {
-    // 确定披露模式：依据 4.30, 8.31, 10.31 三个法定节点
-    if (md < 430)
-      return `${y - 1}0930`
-    return `${y}${md < 831 ? '0331' : md < 1031 ? '0630' : '0930'}`
-  }
-
-  // 最近一期模式：只要季度结束就跳转
-  return m < 4 ? `${y - 1}1231` : `${y}${m < 7 ? '0331' : m < 10 ? '0630' : '0930'}`
+const sortRows = (rows: Stock[]) => [...rows].sort((a,b) => (a.l1Code || '').localeCompare(b.l1Code || '') || (a.l2Code || '').localeCompare(b.l2Code || '') || (a.l3Code || '').localeCompare(b.l3Code || '') || a.tsCode.localeCompare(b.tsCode))
+async function loadData() {
+  if (loading.value) return
+  loading.value = true; status.value = ''
+  try {
+    // Render identities first. Enrichment failures do not blank the market.
+    const basic = await getStockBasicAll()
+    const previous = new Map(stockList.value.map(s => [s.tsCode, s]))
+    stockList.value = basic.data.map(s => ({...previous.get(s.tsCode), ...s}))
+    const today = new Date()
+    const date = `${today.getFullYear()}${String(today.getMonth()+1).padStart(2,'0')}${String(today.getDate()).padStart(2,'0')}`
+    const results = await Promise.allSettled([getIndexMember(), getStockCompany(), getFinaIndicator({endDate: date}), getDailyBasic({tradeDate: date}), getAllUserStockData(), getAnnualMetricTrends({years:10})])
+    const maps = results.map(res => new Map(res.status === 'fulfilled' ? res.value.data.map((s:any) => [s.tsCode, s]) : []))
+    stockList.value = sortRows(stockList.value.map(s => {
+      const [industry, company, finance, daily, user, trend] = maps.map(m => m.get(s.tsCode))
+      return { ...s, ...company, ...industry, ...finance, ...daily, ...user, annualMetrics: trend?.annualMetrics ?? s.annualMetrics, name:s.name, tsCode:s.tsCode, totalMv: daily?.totalMv != null ? Number((daily.totalMv/10000).toFixed(2)) : s.totalMv }
+    }))
+    if (results.some(r => r.status === 'rejected')) status.value = '部分资料加载失败，已显示可用数据，可点击更新重试。'
+    await saveCache()
+  } catch { status.value = '列表更新失败，已保留可用缓存。请检查后端服务后重试。' }
+  finally { loading.value = false }
 }
-const endDate = getPeriod(true) // 示例公告日期
-
-/**
- * 获取最近一个交易日
- * 逻辑：
- * 1. 如果今天是工作日且时间 > 15:00，则交易日为今天
- * 2. 否则，从昨天开始向前找，直到找到第一个周一至周五
- */
-function getLatestTradingDay(): Date {
-  const now = new Date()
-  const currentDay = now.getDay() // 0 是周日，6 是周六
-  const currentHour = now.getHours()
-
-  // 1. 初始化检查点
-  const targetDate = new Date(now)
-
-  // 判断今天是否已经是“已收盘的交易日”
-  const isWorkday = currentDay !== 0 && currentDay !== 6
-  const isAfterMarketClose = currentHour >= 15
-
-  if (!(isWorkday && isAfterMarketClose)) {
-    // 如果今天不是工作日，或者还没到3点，则从昨天开始向前找
-    targetDate.setDate(targetDate.getDate() - 1)
-  }
-
-  // 2. 循环回溯，直到跳过所有周末
-  // getDay(): 0 (周日), 6 (周六)
-  while (targetDate.getDay() === 0 || targetDate.getDay() === 6) {
-    targetDate.setDate(targetDate.getDate() - 1)
-  }
-
-  // 重置时间为 00:00:00，方便后续对比（可选）
-  targetDate.setHours(0, 0, 0, 0)
-
-  return targetDate
+async function loadTrends() {
+  loadingTrends.value = true
+  try { const res = await getAnnualMetricTrends({years:10}); const map = new Map(res.data.map(s => [s.tsCode,s.annualMetrics])); stockList.value = stockList.value.map(s => ({...s,annualMetrics:map.get(s.tsCode)})); await saveCache() }
+  catch { status.value = '十年趋势加载失败，请重试' }
+  finally { loadingTrends.value = false }
 }
-
-// --- 测试代码 ---
-const tradingDay = dayjs(getLatestTradingDay()).format('YYYYMMDD')
-const pick = <T, K extends keyof T>(o: T, k: K[]) => k.reduce((r, c) => (r[c] = o[c], r), {} as Pick<T, K>)
-function loadData() {
-  Promise.all([getSWIndustry(), getStockBasicAll(), getIndexMember(), getStockCompany(), getFinaIndicator({ endDate }), getDailyBasic({ tradeDate: tradingDay }), getAllUserStockData(), getAnnualMetricTrends({ years: 10 })]).then((res) => {
-    const [{ data: industry }, { data: stock }, { data: member }, { data: company }, { data: finaIndicator }, { data: dailyBasic }, { data: userData }, { data: annualMetricTrends }] = res
-    industryTree.value = buildIndustryTree(industry)
-    const annualMetricMap = new Map(annualMetricTrends.map(item => [item.tsCode, item.annualMetrics]))
-    const _stockList: Stock[] = []
-    stock.forEach((item) => {
-      const indexMember = member.find(o => o.tsCode === item.tsCode)
-      const finaIndicatorItem: FinaIndicator = finaIndicator.find(o => o.tsCode === item.tsCode) || {} as FinaIndicator
-      const dailyBasicItem: DailyBasic = dailyBasic.find(o => o.tsCode === item.tsCode) || {} as DailyBasic
-      const userDataItem = userData.find(o => o.tsCode === item.tsCode) || { tsCode: item.tsCode, remark: '', tags: [] }
-      // pick(finaIndicatorItem, ['roe'])
-      dailyBasicItem.totalMv = dailyBasicItem.totalMv ? toFixed(dailyBasicItem.totalMv / 10000, 2) : 0 // 转换为亿元单位
-      _stockList.push({
-        ...item,
-        ...company.find(o => o.tsCode === item.tsCode),
-        ...indexMember,
-        ...finaIndicatorItem,
-        ...dailyBasicItem,
-        ...userDataItem,
-        annualMetrics: annualMetricMap.get(item.tsCode),
-      })
-    })
-
-    // 按照一级行业排序
-
-    stockList.value = sortStockList(_stockList)
-  })
-}
-onMounted(() => {
-  loadData()
+onMounted(async () => {
+  try {
+    const cached = await readMarketSnapshot()
+    if (cached) {
+      stockList.value = cached.rows
+      cachedAt.value = new Date(cached.at).toLocaleString()
+      if (cached.rows.some(row => !row.annualMetrics)) await loadTrends()
+      return
+    }
+  } catch {}
+  await loadData()
 })
 </script>
-
-<template>
-  <div class="p-28px h-full">
-    <!-- <div class="h-120px overflow-auto mb-14px">
-    <IndustryTree :data="industryTree"/>
-    </div> -->
-    <div class="h-full">
-      <StockListTable :data="stockList" />
-    </div>
-  </div>
-</template>
-
-<style lang='scss' scoped>
-
-</style>
+<template><main class="stock-list"><header><router-link to="/">← 研究首页</router-link><h1>股票列表</h1><div><button :disabled="loading" @click="loadData">{{ loading ? '更新中…' : '更新列表' }}</button><button :disabled="loadingTrends || !stockList.length" @click="loadTrends">{{ loadingTrends ? '趋势加载中…' : '重载十年趋势' }}</button></div></header><p>{{ stockList.length }} 只股票 · {{ cachedAt ? `缓存更新于 ${cachedAt}（15 分钟内刷新复用）` : '正在加载基础资料与十年趋势' }}。行情取本地库不晚于今天的最近交易日，财务指标取每只股票最近报告期。</p><p v-if="status" role="alert">{{ status }}</p><div class="grid"><StockListTable :data="stockList" /></div></main></template>
+<style scoped>.stock-list{padding:24px;height:100vh;box-sizing:border-box;display:flex;flex-direction:column;color:#102a43}header{display:flex;align-items:center;gap:24px;flex-wrap:wrap}header h1{font-size:24px}header div{margin-left:auto;display:flex;gap:12px}a{color:#0f766e}button{background:white;color:#0f766e;border:1px solid #cbd5e1;border-radius:8px;padding:10px 16px;cursor:pointer}p{font-size:13px;color:#64748b}.grid{flex:1;min-height:0}</style>

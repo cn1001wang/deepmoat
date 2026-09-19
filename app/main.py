@@ -7,6 +7,9 @@ import uvicorn
 from sqlalchemy import text
 from app.db.session import engine
 
+from app.api.v1.research import router as research_router
+from app.api.v1.sync_jobs import router as sync_router
+
 app = FastAPI(title=settings.PROJECT_NAME)
 
 # 跨域配置
@@ -19,6 +22,8 @@ app.add_middleware(
 )
 
 # 注册路由
+app.include_router(research_router, prefix="/api")
+app.include_router(sync_router, prefix="/api")
 app.include_router(analysis_router, prefix="/api")
 app.include_router(raw_data_router, prefix="/api")
 app.include_router(user_data_router, prefix="/api")
