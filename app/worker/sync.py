@@ -6,13 +6,13 @@ import traceback
 from datetime import datetime, timedelta
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from sqlalchemy import func, text
+from sqlalchemy import func, inspect, text
 
 from app.crud.crud_daily import save_daily_basic
 from app.db.session import Base, engine, SessionLocal
 from app.crud.crud_industry import save_sw_industry, save_index_member
 from app.crud.crud_stock import save_stock_basic
-from app.models.models import FinaIndicator, StockBasic
+from app.models.models import BalanceSheet, FinaIndicator, StockBasic
 from app.crud.crud_company import save_stock_company
 from app.crud.crud_fina_indicator import (
     save_fina_indicator,
@@ -166,6 +166,20 @@ def ensure_fina_mainbz_schema():
         )
 
     logging.info("fina_mainbz 表结构已校验/修复完成")
+
+
+def ensure_balancesheet_schema():
+    """为旧资产负债表补齐模型中的可空字段，保留已有数据。"""
+    with engine.begin() as conn:
+        existing = {column["name"] for column in inspect(conn).get_columns("balancesheet")}
+        for column in BalanceSheet.__table__.columns:
+            if column.name not in existing:
+                if not column.nullable or column.primary_key:
+                    raise RuntimeError(f"资产负债表缺少必需字段: {column.name}")
+                name = conn.dialect.identifier_preparer.quote(column.name)
+                sql_type = column.type.compile(dialect=conn.dialect)
+                conn.exec_driver_sql(f"ALTER TABLE balancesheet ADD COLUMN IF NOT EXISTS {name} {sql_type}")
+    logging.info("balancesheet 表结构已校验/修复完成")
 
 
 def ensure_cashflow_schema():
@@ -747,6 +761,7 @@ def run(args):
     if args.index_member:
         fetch_index_member()
     if args.finance:
+        ensure_balancesheet_schema()
         ensure_cashflow_schema()
         fetch_finance_data(max_workers=args.workers, overwrite=args.finance_overwrite)
     if args.daily:
