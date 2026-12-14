@@ -475,25 +475,17 @@ def get_finance_card_api(
         .limit(daily_window)
         .all()
     )
-    latest_mainbz_period = (
-        db.query(FinaMainbz.end_date)
-        .filter(FinaMainbz.ts_code == ts_code, FinaMainbz.type == "P")
-        .order_by(FinaMainbz.end_date.desc())
-        .limit(1)
-        .scalar()
-    )
-    mainbz_rows = []
-    if latest_mainbz_period:
-        mainbz_rows = (
-            db.query(FinaMainbz)
-            .filter(
-                FinaMainbz.ts_code == ts_code,
-                FinaMainbz.type == "P",
-                FinaMainbz.end_date == latest_mainbz_period,
-            )
-            .order_by(FinaMainbz.bz_sales.desc().nullslast())
-            .all()
+    # 主营构成需要同时支持产品/地区/行业，并保留历史报告期用于结构趋势。
+    # 单股十年通常只有数十到数百行，直接一次取回比前端逐维度请求更稳定。
+    mainbz_rows = (
+        db.query(FinaMainbz)
+        .filter(
+            FinaMainbz.ts_code == ts_code,
+            FinaMainbz.type.in_(["P", "D", "I"]),
         )
+        .order_by(FinaMainbz.end_date.asc(), FinaMainbz.type.asc(), FinaMainbz.bz_sales.desc().nullslast())
+        .all()
+    )
 
     periods = sorted({
         row.end_date
